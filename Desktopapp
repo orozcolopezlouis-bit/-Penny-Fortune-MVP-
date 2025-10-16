@@ -1,0 +1,259 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Sparkles, Wand2, Laugh, Zap, Heart } from "lucide-react";
+
+/**
+ * Penny Fortune — 3 Cookies MVP
+ * ---------------------------------------------------------
+ * Flow:
+ * 1) User picks 1 of 3 animated cookies.
+ * 2) Pay 1p via PayPal Smart Buttons (works client-side for MVP). Stripe link optional.
+ * 3) On approval, reveal a random fortune tied to the chosen cookie.
+ *
+ * Free-to-launch stack: Vercel (hosting), PayPal (only per-transaction fees), optional Stripe Payment Link.
+ * Paste your real PayPal client ID below. For Stripe, paste a Payment Link URL.
+ */
+
+const PAYPAL_CLIENT_ID = "test"; // <- REPLACE with your live PayPal client ID
+const STRIPE_PAYMENT_LINK = ""; // optional e.g. https://buy.stripe.com/...
+
+const PRICE_GBP = "0.01"; // 1p — adjust as needed
+
+// Toggle between vibe modes
+const MODES = [
+  { key: "zen", label: "Zen", Icon: Sparkles },
+  { key: "chaos", label: "Chaos", Icon: Zap },
+  { key: "love", label: "Love", Icon: Heart },
+  { key: "roast", label: "Roast", Icon: Laugh },
+] as const;
+
+// Fortune banks (short, punchy, screenshot-worthy)
+const FORTUNES: Record<string, string[]> = {
+  zen: [
+    "A quiet decision changes everything.",
+    "You outgrow what once scared you.",
+    "A key you lost was never yours.",
+    "Say less. Win more.",
+    "The door opens when you stop pushing.",
+    "Your money grows where your attention goes.",
+    "Rest now. Your chance is circling back.",
+    "A small habit becomes your superpower.",
+  ],
+  chaos: [
+    "Do it messy today.",
+    "Plot twist: you were the plot twist.",
+    "A stranger will derail your Tuesday (in a good way).",
+    "Text back only if they bring snacks.",
+    "A reckless ‘yes’ unlocks a careful ‘wow’.",
+    "Buy tape. Something breaks soon.",
+    "Trust the weird route.",
+  ],
+  love: [
+    "Warm eyes notice you this week.",
+    "Stop stalking. Start smiling.",
+    "Someone replays your last laugh.",
+    "Kiss with intention or not at all.",
+    "Their favourite colour isn’t your red flag.",
+    "Love lands when you tidy your room.",
+    "A hand will reach first — let it.",
+  ],
+  roast: [
+    "Drink water, you dehydrated cactus.",
+    "Stop texting your ex. They’re fine. You’re fine. Move on.",
+    "Your ‘one bite’ is three bites. Own it.",
+    "That ‘research’ is procrastination in a wig.",
+    "Your vibe needs a reboot and a nap.",
+    "Gym bag. Door. Now.",
+    "If it’s ‘urgent’, why are you scrolling?",
+  ],
+};
+
+// Utility: pick a random item from an array
+function rand<T>(arr: T[]): T { return arr[Math.floor(Math.random() * arr.length)]!; }
+
+export default function App() {
+  const [mode, setMode] = useState<(typeof MODES)[number]["key"]>("zen");
+  const [pickedIndex, setPickedIndex] = useState<number | null>(null);
+  const [step, setStep] = useState<"pick" | "pay" | "reveal">("pick");
+  const [fortune, setFortune] = useState<string>("");
+  const paypalRef = useRef<HTMLDivElement | null>(null);
+
+  // Three cookie seeds per render (shuffled) so it feels fresh
+  const cookies = useMemo(() => [0, 1, 2].sort(() => Math.random() - 0.5), []);
+
+  // Load PayPal SDK on pay step
+  useEffect(() => {
+    if (step !== "pay") return;
+    if ((window as any).paypal || !PAYPAL_CLIENT_ID) return;
+
+    const script = document.createElement("script");
+    const url = new URL("https://www.paypal.com/sdk/js");
+    url.searchParams.set("client-id", PAYPAL_CLIENT_ID);
+    url.searchParams.set("currency", "GBP");
+    url.searchParams.set("intent", "capture");
+    script.src = url.toString();
+    script.async = true;
+    script.onload = () => renderPayPalButtons();
+    document.body.appendChild(script);
+
+    return () => {
+      document.body.removeChild(script);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step]);
+
+  function renderPayPalButtons() {
+    try {
+      const paypal = (window as any).paypal;
+      if (!paypal || !paypalRef.current) return;
+      paypal.Buttons({
+        style: { layout: "horizontal", label: "pay" },
+        createOrder: (_data: any, actions: any) => {
+          return actions.order.create({
+            intent: "CAPTURE",
+            purchase_units: [
+              { amount: { currency_code: "GBP", value: PRICE_GBP }, description: "Penny Fortune Cookie" },
+            ],
+          });
+        },
+        onApprove: async (_data: any, actions: any) => {
+          await actions.order.capture();
+          // Reveal a fortune tied (pseudo) to the chosen cookie & mode
+          const list = FORTUNES[mode] ?? FORTUNES.zen;
+          setFortune(rand(list));
+          setStep("reveal");
+        },
+      }).render(paypalRef.current);
+    } catch (e) {
+      console.error(e);
+    }
+  }
+
+  function goStripeCheckout() {
+    if (!STRIPE_PAYMENT_LINK) {
+      alert("Add your Stripe Payment Link first (optional). PayPal works out of the box.");
+      return;
+    }
+    window.location.href = STRIPE_PAYMENT_LINK;
+  }
+
+  return (
+    <div className="min-h-screen bg-gradient-to-b from-white to-slate-50 text-slate-900">
+      {/* Header */}
+      <header className="sticky top-0 z-10 backdrop-blur bg-white/70 border-b border-slate-200">
+        <div className="mx-auto max-w-5xl px-4 py-3 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <div className="h-8 w-8 rounded-xl bg-slate-900 text-white grid place-items-center font-bold">🥠</div>
+            <span className="font-semibold">Penny Fortune</span>
+          </div>
+          <div className="flex gap-2">
+            {MODES.map(({ key, label, Icon }) => (
+              <button
+                key={key}
+                className={`flex items-center gap-1 rounded-xl px-3 py-1.5 text-sm border ${mode === key ? "bg-slate-900 text-white border-slate-900" : "bg-white border-slate-300"}`}
+                onClick={() => { setMode(key); setPickedIndex(null); setStep("pick"); }}
+                title={`${label} mode`}
+              >
+                <Icon className="h-4 w-4"/> {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </header>
+
+      {/* Hero */}
+      <section className="mx-auto max-w-5xl px-4 pt-10 pb-4 text-center">
+        <h1 className="text-4xl md:text-5xl font-extrabold tracking-tight">
+          Pick one of <span className="underline decoration-wavy decoration-slate-400">three</span> cookies.
+        </h1>
+        <p className="mt-3 text-slate-600 text-lg">Pay <span className="font-semibold">£{PRICE_GBP}</span>. Crack destiny. Screenshot your fate.</p>
+      </section>
+
+      {/* Cookie Picker */}
+      {step === "pick" && (
+        <section className="mx-auto max-w-4xl px-4 pb-10">
+          <div className="grid grid-cols-3 gap-6">
+            {cookies.map((id, i) => (
+              <CookieCard
+                key={i}
+                index={i}
+                selected={pickedIndex === i}
+                onPick={() => { setPickedIndex(i); setStep("pay"); }}
+              />
+            ))}
+          </div>
+          <p className="mt-6 text-center text-slate-500 text-sm">They all look the same… but only one is in your stars.</p>
+        </section>
+      )}
+
+      {/* Pay Gate */}
+      {step === "pay" && (
+        <section className="mx-auto max-w-md px-4 pb-12">
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <div className="flex items-center gap-2 mb-2"><Wand2 className="h-5 w-5"/><h2 className="font-semibold">Crack your cookie</h2></div>
+            <p className="text-slate-600 text-sm">Chosen cookie: #{(pickedIndex ?? 0) + 1} • Mode: {mode.toUpperCase()}</p>
+
+            <div className="mt-4 space-y-4">
+              <div className="rounded-xl border border-slate-200 p-4">
+                <p className="text-sm font-medium">Pay with PayPal</p>
+                <div ref={paypalRef} className="mt-3" />
+                <p className="text-xs text-slate-500 mt-2">Replace the client ID in code to go live.</p>
+              </div>
+              <div className="rounded-xl border border-slate-200 p-4">
+                <p className="text-sm font-medium">…or Stripe (optional)</p>
+                <button onClick={goStripeCheckout} className="mt-2 rounded-xl px-4 py-2 bg-black text-white font-semibold">Pay with Stripe</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Reveal */}
+      {step === "reveal" && (
+        <section className="mx-auto max-w-2xl px-4 pb-16">
+          <div className="rounded-3xl border border-slate-200 bg-white p-8 shadow-sm text-center">
+            <div className="mx-auto mb-4 h-20 w-20 rounded-full bg-amber-100 grid place-items-center text-3xl">🥠</div>
+            <p className="text-2xl font-bold leading-snug">{fortune}</p>
+            <p className="mt-2 text-slate-500 text-sm">Mode: {mode.toUpperCase()} • Price: £{PRICE_GBP}</p>
+            <div className="mt-6 flex items-center justify-center gap-3">
+              <button
+                onClick={() => { setPickedIndex(null); setFortune(""); setStep("pick"); }}
+                className="rounded-2xl px-5 py-3 bg-slate-900 text-white font-semibold shadow hover:shadow-md"
+              >
+                Crack another (new 3)
+              </button>
+              <button
+                onClick={() => {
+                  // Quick share: copy text to clipboard
+                  navigator.clipboard?.writeText(`🥠 ${fortune} — Penny Fortune`);
+                  alert("Copied fortune to clipboard! Paste it anywhere.");
+                }}
+                className="rounded-2xl px-5 py-3 border border-slate-300 bg-white font-semibold"
+              >
+                Copy fortune
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Footer */}
+      <footer className="border-t border-slate-200 py-8 text-center text-slate-500 text-sm">
+        © {new Date().getFullYear()} Penny Fortune • Add Privacy & Terms (UK GDPR, refunds for failed delivery).
+      </footer>
+    </div>
+  );
+}
+
+function CookieCard({ index, selected, onPick }: { index: number; selected: boolean; onPick: () => void; }) {
+  return (
+    <button
+      onClick={onPick}
+      className={`group relative aspect-square rounded-3xl border bg-white shadow-sm transition ${selected ? "border-slate-900" : "border-slate-200"}`}
+    >
+      <div className="absolute inset-0 grid place-items-center">
+        <div className="text-6xl transition-transform duration-200 group-hover:scale-110">🥠</div>
+      </div>
+      <div className="absolute bottom-3 left-0 right-0 text-center text-slate-500 text-sm">Cookie #{index + 1}</div>
+    </button>
+  );
+}
